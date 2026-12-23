@@ -2,12 +2,61 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Appointment;
 use App\Models\StaffSchedule;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class StaffController extends Controller
 {
+
+    public function appointments(Request $request)
+    {
+        $appointments = Appointment::with([
+            'customer',
+            'services.service'
+        ])
+            ->where('staff_id', $request->user()->id)
+            ->latest('appointment_date')
+            ->latest('start_time')
+            ->get();
+
+        return response()->json([
+            'message' => 'Staff appointments retrieved successfully.',
+            'appointments' => $appointments
+        ], 200);
+    }
+
+    public function updateStatus(Request $request, $id)
+    {
+        $request->validate([
+            'status' => [
+                'required',
+                Rule::in(['Confirmed', 'Preparing', 'Completed'])
+            ]
+        ]);
+
+        $appointment = Appointment::where('staff_id', $request->user()->id)
+            ->findOrFail($id);
+
+        if (in_array($appointment->status, ['Completed', 'Cancelled'])) {
+            return response()->json([
+                'message' => 'This appointment can no longer be updated.'
+            ], 422);
+        }
+
+        $appointment->status = $request->status;
+        $appointment->save();
+
+        return response()->json([
+            'message' => 'Appointment status updated successfully.',
+            'appointment' => $appointment->load([
+                'customer',
+                'services.service'
+            ])
+        ], 200);
+    }
     public function index()
     {
         $staff = User::where('role', 'Staff')

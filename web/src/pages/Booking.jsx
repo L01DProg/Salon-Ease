@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+
+const API_URL = "http://127.0.0.1:8000/api/v1";
 
 export default function Booking() {
   const navigate = useNavigate();
+  const token = localStorage.getItem("token");
 
   const user = JSON.parse(localStorage.getItem("user") || "{}");
 
@@ -14,28 +17,87 @@ export default function Booking() {
     description: "",
   });
 
+  const [serviceAreaId, setServiceAreaId] = useState("");
+  const [areas, setAreas] = useState([]);
+  const [areasLoading, setAreasLoading] = useState(false);
   const [error, setError] = useState("");
 
+  const fetchAreas = useCallback(async () => {
+    try {
+      setAreasLoading(true);
+      setError("");
+
+      const response = await fetch(`${API_URL}/service-areas`, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || `Server error: ${response.status}`);
+      }
+
+      const areaList = Array.isArray(data)
+        ? data
+        : data.service_areas || data.areas || data.data || [];
+
+      setAreas(
+        areaList.map((area) => ({
+          id: area.id,
+          area_name: area.area_name,
+          city: area.city,
+        }))
+      );
+    } catch (err) {
+      console.error("Service Area Error:", err);
+      setError(err.message || "Unable to load service areas.");
+      setAreas([]);
+    } finally {
+      setAreasLoading(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (locationType === "Home-Service") {
+      fetchAreas();
+    }
+  }, [locationType, fetchAreas]);
+
   const handleAddressChange = (e) => {
-    setAddress({
-      ...address,
+    setAddress((previous) => ({
+      ...previous,
       [e.target.name]: e.target.value,
-    });
+    }));
   };
 
   const handleNext = () => {
     setError("");
 
-    if (
-      locationType === "Home-Service" &&
-      (!address.building.trim() || !address.postalCode.trim())
-    ) {
-      setError("Please complete your home-service address details.");
-      return;
+    if (locationType === "Home-Service") {
+      if (!address.building.trim() || !address.postalCode.trim()) {
+        setError("Please complete your home address.");
+        return;
+      }
+
+      if (!serviceAreaId) {
+        setError("Please select a service area.");
+        return;
+      }
     }
 
+    const selectedArea = areas.find(
+      (area) => String(area.id) === String(serviceAreaId)
+    );
+
     const bookingDetails = {
+      booking_type: locationType,
       location_type: locationType,
+      service_area_id:
+        locationType === "Home-Service" ? Number(serviceAreaId) : null,
       address:
         locationType === "Home-Service"
           ? {
@@ -44,6 +106,7 @@ export default function Booking() {
               description: address.description.trim(),
             }
           : null,
+      service_area: locationType === "Home-Service" ? selectedArea : null,
     };
 
     localStorage.setItem("bookingDetails", JSON.stringify(bookingDetails));
@@ -88,7 +151,10 @@ export default function Booking() {
                       id="inSalon"
                       value="In-Salon"
                       checked={locationType === "In-Salon"}
-                      onChange={(e) => setLocationType(e.target.value)}
+                      onChange={(e) => {
+                        setLocationType(e.target.value);
+                        setError("");
+                      }}
                     />
                     <label className="form-check-label" htmlFor="inSalon">
                       In-Salon Appointment
@@ -103,7 +169,10 @@ export default function Booking() {
                       id="homeService"
                       value="Home-Service"
                       checked={locationType === "Home-Service"}
-                      onChange={(e) => setLocationType(e.target.value)}
+                      onChange={(e) => {
+                        setLocationType(e.target.value);
+                        setError("");
+                      }}
                     />
                     <label className="form-check-label" htmlFor="homeService">
                       Home-service Request
@@ -146,6 +215,38 @@ export default function Booking() {
                         />
                       </div>
 
+                      <div className="mb-3">
+                        <label className="form-label small fw-semibold">
+                          Service Area
+                        </label>
+
+                        <select
+                          className="form-select"
+                          value={serviceAreaId}
+                          onChange={(e) => setServiceAreaId(e.target.value)}
+                          required
+                          disabled={areasLoading || areas.length === 0}
+                        >
+                          <option value="">
+                            {areasLoading
+                              ? "Loading service areas..."
+                              : "Select Service Area"}
+                          </option>
+
+                          {areas.map((area) => (
+                            <option key={area.id} value={area.id}>
+                              {area.area_name}, {area.city}
+                            </option>
+                          ))}
+                        </select>
+
+                        {!areasLoading && !error && areas.length === 0 && (
+                          <small className="text-danger">
+                            No service areas found. Please contact the salon.
+                          </small>
+                        )}
+                      </div>
+
                       <div>
                         <label className="form-label small fw-semibold">
                           Other Description
@@ -186,11 +287,14 @@ export default function Booking() {
 
                   <div className="small">
                     <p className="mb-2">
-                      <strong>Name:</strong> {user.name || "Not available"}
+                      <strong>Name:</strong>{" "}
+                      {user.name || user.username || "Not available"}
                     </p>
+
                     <p className="mb-2">
                       <strong>Email:</strong> {user.email || "Not available"}
                     </p>
+
                     <p className="mb-2">
                       <strong>Phone:</strong>{" "}
                       {user.phone_number || "Not provided"}
@@ -208,10 +312,29 @@ export default function Booking() {
                   <span className="badge bg-dark">{locationType}</span>
 
                   {locationType === "Home-Service" && (
-                    <p className="small text-secondary mt-3 mb-0">
-                      A mandatory 30-minute travel buffer will apply before and
-                      after your home-service appointment.
-                    </p>
+                    <>
+                      <p className="small mt-3 mb-1">
+                        <strong>Address:</strong>{" "}
+                        {address.building || "Not provided"}
+                      </p>
+
+                      <p className="small mb-1">
+                        <strong>Postal Code:</strong>{" "}
+                        {address.postalCode || "Not provided"}
+                      </p>
+
+                      <p className="small mb-2">
+                        <strong>Service Area:</strong>{" "}
+                        {areas.find(
+                          (area) => String(area.id) === String(serviceAreaId)
+                        )?.area_name || "Not selected"}
+                      </p>
+
+                      <p className="small text-secondary mt-3 mb-0">
+                        A mandatory 30-minute travel buffer will apply before
+                        and after your home-service appointment.
+                      </p>
+                    </>
                   )}
                 </div>
               </div>
@@ -228,7 +351,14 @@ export default function Booking() {
                 BACK
               </button>
 
-              <button className="btn btn-dark btn-sm px-4" onClick={handleNext}>
+              <button
+                className="btn btn-dark btn-sm px-4"
+                onClick={handleNext}
+                disabled={
+                  locationType === "Home-Service" &&
+                  (areasLoading || areas.length === 0)
+                }
+              >
                 NEXT
                 <i className="bi bi-arrow-right ms-2"></i>
               </button>

@@ -7,6 +7,7 @@ use App\Http\Controllers\ServiceController;
 use App\Http\Controllers\AppointmentController;
 use App\Http\Controllers\StaffController;
 use App\Http\Controllers\AdminController;
+use App\Http\Controllers\ServiceAreController;
 
 Route::prefix('v1')->group(function () {
 
@@ -16,6 +17,7 @@ Route::prefix('v1')->group(function () {
 
     // SERVICES
     Route::get('/services', [ServiceController::class, 'index']);
+    Route::get('/service-areas', [ServiceAreController::class, 'index']);
 
     Route::middleware('auth:sanctum')->group(function () {
 
@@ -36,6 +38,8 @@ Route::prefix('v1')->group(function () {
         Route::get('/appointments/{id}', [AppointmentController::class, 'show']);
         Route::put('/appointments/{id}/cancel', [AppointmentController::class, 'cancel']);
         Route::put('/appointments/{id}/reschedule', [AppointmentController::class, 'reschedule']);
+
+
 
         // ADMIN
         Route::middleware('role:Admin')->prefix('admin')->group(function () {
@@ -63,6 +67,7 @@ Route::prefix('v1')->group(function () {
 
             Route::get('/appointments', [StaffController::class, 'appointments']);
             Route::put('/appointments/{id}/status', [StaffController::class, 'updateStatus']);
+            Route::get('/{id}/availability', [StaffController::class, 'availability']);
         });
     });
 });

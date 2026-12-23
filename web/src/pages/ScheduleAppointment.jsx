@@ -5,7 +5,6 @@ const API_URL = "http://127.0.0.1:8000/api/v1";
 
 export default function ScheduleAppointment() {
   const navigate = useNavigate();
-
   const token = localStorage.getItem("token");
 
   const user = useMemo(() => {
@@ -24,8 +23,48 @@ export default function ScheduleAppointment() {
     }
   }, []);
 
-  const bookingType =
+  const rawBookingType =
     bookingDetails.booking_type || bookingDetails.location_type || "In-Salon";
+
+  const bookingType =
+    rawBookingType.toLowerCase().replace(/\s+/g, "-") === "home-service"
+      ? "Home-Service"
+      : "In-Salon";
+
+  const isHomeService = bookingType === "Home-Service";
+
+  const addressDetails = bookingDetails.address || {};
+
+  const formattedAddress =
+    typeof addressDetails === "string"
+      ? addressDetails
+      : [
+          addressDetails.building,
+          addressDetails.description,
+          addressDetails.postalCode
+            ? `Postal Code: ${addressDetails.postalCode}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(", ");
+
+  const serviceAreaId = Number(
+    bookingDetails.service_area_id || bookingDetails.serviceAreaId || 0
+  );
+
+  const postalCode =
+    typeof addressDetails === "object"
+      ? addressDetails.postalCode || addressDetails.postal_code || ""
+      : bookingDetails.postal_code || "";
+
+  const homeServiceValid =
+    !isHomeService ||
+    (Boolean(
+      typeof addressDetails === "object" && addressDetails.building?.trim()
+    ) &&
+      Boolean(String(postalCode).trim()) &&
+      Number.isInteger(serviceAreaId) &&
+      serviceAreaId > 0);
 
   const [services, setServices] = useState([]);
   const [staff, setStaff] = useState([]);
@@ -41,6 +80,7 @@ export default function ScheduleAppointment() {
   const [error, setError] = useState("");
 
   const today = new Date();
+
   const todayString = [
     today.getFullYear(),
     String(today.getMonth() + 1).padStart(2, "0"),
@@ -132,6 +172,7 @@ export default function ScheduleAppointment() {
         : [...previous, serviceId];
 
       localStorage.setItem("selectedServices", JSON.stringify(updated));
+
       return updated;
     });
 
@@ -170,6 +211,15 @@ export default function ScheduleAppointment() {
       return;
     }
 
+    if (!homeServiceValid) {
+      setAvailableSlots([]);
+      setSelectedTime("");
+      setError(
+        "Your Home-Service address or service area is incomplete. Please go back and select a valid service area."
+      );
+      return;
+    }
+
     try {
       setSlotsLoading(true);
       setError("");
@@ -183,6 +233,11 @@ export default function ScheduleAppointment() {
 
       if (selectedStaff) {
         params.append("staff_id", selectedStaff);
+      }
+
+      if (isHomeService) {
+        params.append("service_area_id", String(serviceAreaId));
+        params.append("postal_code", String(postalCode));
       }
 
       const response = await fetch(
@@ -210,6 +265,10 @@ export default function ScheduleAppointment() {
     totalDuration,
     bookingType,
     headers,
+    homeServiceValid,
+    isHomeService,
+    serviceAreaId,
+    postalCode,
   ]);
 
   useEffect(() => {
@@ -229,6 +288,13 @@ export default function ScheduleAppointment() {
       return;
     }
 
+    if (isHomeService && !homeServiceValid) {
+      setError(
+        "Home-Service requires a complete address, postal code, and valid service area. Please go back and update your booking details."
+      );
+      return;
+    }
+
     if (!token) {
       navigate("/login");
       return;
@@ -243,10 +309,15 @@ export default function ScheduleAppointment() {
         appointment_date: selectedDate,
         start_time: selectedTime,
         booking_type: bookingType,
-        address: bookingDetails.address || null,
-        service_area_id: bookingDetails.service_area_id || null,
+        address: isHomeService ? formattedAddress : null,
+        postal_code: isHomeService ? String(postalCode) : null,
+        service_area_id: isHomeService ? serviceAreaId : null,
         notes: bookingDetails.notes || null,
       };
+
+      console.log("Booking Details:", bookingDetails);
+      console.log("Service Area ID:", serviceAreaId);
+      console.log("Appointment Payload:", payload);
 
       const response = await fetch(`${API_URL}/appointments`, {
         method: "POST",
@@ -386,7 +457,7 @@ export default function ScheduleAppointment() {
 
                   {staff.map((member) => (
                     <option key={member.id} value={member.id}>
-                      {member.name}
+                      {member.name || member.username}
                     </option>
                   ))}
                 </select>
@@ -491,10 +562,26 @@ export default function ScheduleAppointment() {
                     <small className="text-secondary">Booking Type</small>
                     <p className="fw-semibold mb-0">{bookingType}</p>
 
-                    {bookingDetails.address && (
-                      <p className="small text-secondary mt-1 mb-0">
-                        {bookingDetails.address}
-                      </p>
+                    {isHomeService && (
+                      <>
+                        <p className="small text-secondary mt-2 mb-1">
+                          Home-Service Address
+                        </p>
+                        <p className="small mb-1">
+                          {formattedAddress || "No address provided"}
+                        </p>
+
+                        <p className="small text-secondary mb-0">
+                          Service Area ID: {serviceAreaId || "Not selected"}
+                        </p>
+
+                        {!homeServiceValid && (
+                          <div className="alert alert-danger small mt-2 mb-0">
+                            Your Home-Service details are incomplete. Please go
+                            back and select a valid service area.
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
 
@@ -535,28 +622,35 @@ export default function ScheduleAppointment() {
                     <p className="small text-secondary">
                       {staff.find(
                         (item) => String(item.id) === String(selectedStaff)
-                      )?.name || "Any Available Staff"}
+                      )?.name ||
+                        staff.find(
+                          (item) => String(item.id) === String(selectedStaff)
+                        )?.username ||
+                        "Any Available Staff"}
                     </p>
                   </div>
 
                   <hr />
 
                   <div className="d-flex justify-content-between mb-2">
-                    <span className="text-secondary">Total Duration</span>
+                    <span className="text-secondary">Service Duration</span>
                     <strong>{totalDuration} minutes</strong>
                   </div>
+
+                  {isHomeService && (
+                    <div className="alert alert-info small mt-3 mb-0">
+                      <strong>Travel Buffer</strong>
+                      <p className="mb-0 mt-1">
+                        An additional 30 minutes before and 30 minutes after the
+                        service is reserved for staff travel.
+                      </p>
+                    </div>
+                  )}
 
                   <div className="d-flex justify-content-between align-items-center mt-3">
                     <h5 className="fw-bold">Total</h5>
                     <h4 className="fw-bold">₱{totalPrice.toLocaleString()}</h4>
                   </div>
-
-                  {bookingType === "Home-Service" && (
-                    <div className="alert alert-info small mt-3 mb-0">
-                      A 30-minute travel buffer applies before and after the
-                      appointment.
-                    </div>
-                  )}
                 </div>
               </div>
             </div>
@@ -579,7 +673,8 @@ export default function ScheduleAppointment() {
                   slotsLoading ||
                   selectedServices.length === 0 ||
                   !selectedDate ||
-                  !selectedTime
+                  !selectedTime ||
+                  !homeServiceValid
                 }
               >
                 {loading ? (
